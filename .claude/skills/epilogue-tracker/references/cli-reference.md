@@ -1,5 +1,5 @@
 ---
-et_version: 1.0.0
+et_version: 1.8.0
 ---
 # CLI Reference
 
@@ -32,6 +32,8 @@ Complete reference for all `et` commands, flags, and options.
 
 ## Create Commands
 
+New actors, goals, interactions, and journeys start in `plan`, including those created during `et jam`.
+
 ### Create Actor
 
 ```bash
@@ -61,11 +63,15 @@ et create goal --id <id> --description "<description>" [options] --json
 | `--name` | No | Human-friendly display name (defaults to id) |
 | `--actor` | No* | Actor who has this goal |
 | `--success-criteria` | No | How we know the goal is achieved |
+| `--replaces` | No | Earlier goal IDs, comma-separated |
 | `--tags` | No | Comma-separated tags |
 | `--meta` | No | Metadata entry as `key=value` (repeatable) |
 | `--meta-json` | No | Metadata as JSON object |
 
 *Goals without actors are flagged as warnings by `et validate`.
+
+`--actor` is the compatible single-actor form. Goal reads expose the canonical
+`actors` array, which may contain more than one actor ID. Goal reads also expose the direct `replaces` and `replaced_by` ID arrays.
 
 ### Create Interaction
 
@@ -116,14 +122,19 @@ et list [--json] [--state <state>] [--all] [--tag <tags>]
 
 Shows hierarchical view: Actors -> Goals -> Interactions. Orphan goals and standalone interactions appear in special groups.
 
+A shared goal appears under each associated actor with the same goal ID. An
+unknown `--actor` filter is an error and never falls back to an unfiltered list.
+
 ### List by Type
 
 ```bash
 et list actors [--format json] [--state <state>] [--all] [--tag <tags>]
 et list goals [--format json] [--actor <id>] [--state <state>] [--all] [--tag <tags>]
-et list interactions [--format json] [--goal <id>] [--state <state>] [--all] [--tag <tags>]
-et list journeys [--format json] [--actor <id>] [--goal <id>] [--state <state>] [--all] [--tag <tags>]
+et list interactions [--format json] [--goal <id>] [--stranded] [--state <state>] [--all] [--tag <tags>]
+et list journeys [--format json] [--actor <id>] [--goal <id>] [--stranded] [--state <state>] [--all] [--tag <tags>]
 ```
+
+Use `et list interactions --stranded --json` or `et list journeys --stranded --json` to find work whose goals are all superseded. The lists include completed work and exclude deleted and discarded work. The `superseded_goals` object maps each affected goal ID to its direct replacement IDs in states other than `deleted` or `discarded`.
 
 ### JSON Output Structure (Tree View)
 
@@ -134,19 +145,22 @@ et list journeys [--format json] [--actor <id>] [--goal <id>] [--state <state>] 
     "id": "customer",
     "description": "Customer",
     "tags": ["external"],
+    "latest_verification": null,
     "children": [
       {
         "type": "goal",
         "id": "checkout",
         "description": "Complete purchase successfully",
         "state": "create",
-        "tags": ["verified"],
+        "tags": ["production"],
+        "latest_verification": null,
         "children": [
           {
             "type": "interaction",
             "id": "add_to_cart",
             "description": "Add products to cart",
-            "state": "plan"
+            "state": "plan",
+            "latest_verification": null
           }
         ]
       }
@@ -175,16 +189,120 @@ Returns full entity data including all fields, tags, metadata, and timestamps.
   "actor": "customer",
   "success_criteria": "Order confirmed, payment processed",
   "state": "create",
-  "tags": ["verified"],
+  "tags": ["production"],
   "meta": {"source": "discovery"},
+  "latest_verification": null,
   "created_at": "2024-01-15T10:30:00.000Z",
   "updated_at": "2024-01-15T10:30:00.000Z"
 }
 ```
 
+## Verification Commands
+
+```bash
+et verify <type> <id> --result <confirmed|refuted|inconclusive> [--system <text>] [--revision <text>] [--note <text>] [--json]
+et verifications <type> <id> [--json]
+```
+
+A verification records what someone observed when checking an actor, goal, interaction, or journey against a real system. The server records the authenticated identity and time. Verification history is append-only and entity state stays unchanged.
+
+The latest `confirmed` result makes an entity verified. `et list <type> --unverified` includes entities with no verification and entities whose latest result is `refuted` or `inconclusive`. Both verification filters combine with tags, relationships, and state scope. Use `--state deleted`, `--state discarded`, or `--all` to include those states in a typed list. JSON entity reads expose `latest_verification`, which is `null` before the first observation.
+
+`et verifications` displays all observations newest first.
+
+## Publish a journey run
+
+Read the journey first. Match real test checkpoints to its one-based step
+positions and interaction IDs, including repeats. Use synthetic data and
+review every image and label for secrets and personal details before upload.
+Omit setup and teardown. Leave untested steps out. A passing check can have
+no screenshot. Publishing replaces only the selected viewport's latest run.
+Verification and lifecycle state stay unchanged.
+
+Capture desktop (1280 × 800), tablet (768 × 1024) and mobile (390 × 844)
+separately. Write one manifest per size with its own checks and screenshots.
+Set `viewport_key` to `desktop`, `tablet` or `mobile`. Describe the browser
+and actual dimensions in `viewport`. Generate one UUID per test execution
+and reuse it as `execution_id` across sizes in that execution only.
+Omitting these fields defaults to desktop and a fresh UUID.
+
+```bash
+et show journey checkout_flow --json
+et runs publish checkout_flow evidence/run.json --json
+et runs show checkout_flow --viewport desktop --json
+```
+
+Example `evidence/run.json` with one screenshot and a failed check.
+Use the actual interaction IDs and results from the run.
+
+```json
+{
+  "revision": "v2.0.0",
+  "environment": "local",
+  "viewport": "Chromium 1280x800",
+  "viewport_key": "desktop",
+  "execution_id": "41639ebc-6dc0-4b00-ae8e-1f87f18227ce",
+  "steps": [
+    {"position": 1, "interaction_id": "browse", "test": "Catalog loads", "result": "passed", "screenshot": "browse.png"},
+    {"position": 3, "interaction_id": "pay", "test": "Receipt appears", "result": "failed"}
+  ]
+}
+```
+
+Use 1 to 60 checkpoints in increasing order. Set `result` to `passed`,
+`failed` or `skipped`. Keep labels within 255 characters and the manifest
+within 256,000 bytes. Use relative PNG paths inside the manifest directory.
+The limit is 1,500,000 bytes per image and 5,000,000 bytes in total.
+Both commands return the saved run metadata with a `web_url` for the owner
+and a `has_image` flag per checkpoint. They never print screenshot data.
+
+## Read a published screenplay
+
+Use a publication when a product owner asks you to implement a published change.
+Ordinary `et list` and `et show` read the working model, which can change during a run.
+
+```bash
+et publications list --json
+et publications show latest --json
+et publications show 3 --json
+et publications report 3 --run-id build-1 --status running --summary "Checking pickup." --json
+```
+
+Pin the actual version number for the whole attempt. Read missed versions in order.
+Check the owner's `summary`, `charter_warnings`, snapshot, changes and impacted
+Journeys. Publication alone does not authorize planned work. Use `blocked` for
+missing decisions and `running` when you resume. After `failed` or `completed`,
+use a fresh run ID for a new attempt. Keep secrets and customer data out of
+summaries.
+
+Each `charter_warnings` entry (`item` as `type:id`, `name`, `reason`) is a
+charter conflict the owner saw and published anyway. If one affects how you
+implement an item, ask the owner. `intent` is a deprecated alias of `summary`.
+
+If `charter_impact` is present, read the changed fields and review candidates.
+Check items marked `named` or `linked` first. A candidate may still fit the
+new charter. Ask about conflicts before changing the model or implementation.
+
+To link screenshots, publish the Journey runs first. Add `--execution-id UUID`
+to the report with the same execution UUID. If you include `--revision REV`,
+use the revision you tested. Read the numbered publication again to check the report.
+
+## History Command
+
+```bash
+et history <actor|goal|interaction|journey> <id> [--json]
+```
+
+Reads one entity’s recorded state transitions from oldest to newest. Each entry
+includes the previous and new states, the triggering action, the authenticated
+decision owner, and the server time. History stays readable after an entity is
+deleted or discarded. An existing entity may have an empty history because
+recording begins when this feature is deployed. Use `--json` for an array of
+records or `[]` when the history is empty.
+
 ## Update Commands
 
-**State behaviour:** Running `et update` on an entity in the `created` state automatically transitions it to `update`. Updates are blocked on entities in `delete`, `deleted`, or `discarded` states.
+**State behaviour:** Running `et update` on an entity in the `created` state automatically transitions it to `update`. A goal replacement-only edit preserves the current state and history. Updates are blocked on entities in `delete`, `deleted`, or `discarded` states.
 
 ### Common Tag and Metadata Options (All Entity Types)
 
@@ -194,7 +312,7 @@ Returns full entity data including all fields, tags, metadata, and timestamps.
 | `--add-tags <tag1,tag2>` | Add tags to existing |
 | `--remove-tags <tag1,tag2>` | Remove specific tags |
 | `--meta key=value` | Add/update metadata entry (repeatable) |
-| `--meta-json '{"key":"value"}'` | Add/update metadata via JSON |
+| `--meta-json '{"key":"value"}'` | Merge keys. On update, use `--meta-json '{}'` to clear all existing keys |
 | `--remove-meta key` | Remove metadata key (repeatable) |
 
 ### Update Actor
@@ -203,11 +321,25 @@ Returns full entity data including all fields, tags, metadata, and timestamps.
 et update actor <id> [--name "<name>"] [--description "<desc>"] [--goals <goal1,goal2>] [tag/meta options] --json
 ```
 
+Supplying `--goals` replaces the complete relationship set. Use `--goals ""`
+to clear it. Omit the flag to preserve existing goals.
+
 ### Update Goal
 
 ```bash
-et update goal <id> [--name "<name>"] [--description "<desc>"] [--actor <actor>] [--success-criteria "<criteria>"] [tag/meta options] --json
+et update goal <id> [--name "<name>"] [--description "<desc>"] [--actor <actor>] [--success-criteria "<criteria>"] [--replaces <id1,id2>] [tag/meta options] --json
 ```
+
+`--actor` remains the compatible single-actor operation. It replaces the legacy
+actor slot while preserving additional shared actors. Unrelated updates preserve
+all existing canonical `actors`, including associations not represented by the
+legacy singular field.
+
+Round-trip payloads may contain both `actor` and `actors` when the singular ID
+is a member of the array; the complete array is preserved. Conflicting fields,
+unknown IDs, and IDs from another product reject the complete write atomically.
+
+Supplying `--replaces` replaces the complete set. Pass `--replaces ""` to clear it or omit the flag to preserve it. A replacement-only update preserves the goal's state. Unknown or foreign-product goals, self-references, and cycles reject the complete write.
 
 ### Update Interaction
 
@@ -251,7 +383,7 @@ If references exist and `--force` is not used, removal is blocked:
   "success": false,
   "error": "Entity is referenced by other entities",
   "references": [
-    {"type": "goal", "id": "checkout", "field": "actor"},
+    {"type": "goal", "id": "checkout", "field": "actors"},
     {"type": "interaction", "id": "add_to_cart", "field": "performed_by"}
   ],
   "hint": "Use --force to remove anyway"
@@ -295,8 +427,8 @@ et validate [--json]
 |--------|-------------------|--------------------------|
 | Actor | Referenced goals exist | Has at least one goal |
 | Goal | Referenced actor exists | Has actor assigned; has supporting interactions |
-| Interaction | Referenced goal(s) exist; performed_by actor exists | Has goal assigned |
-| Journey | Actor, goal, all steps exist | Goal belongs to journey's actor; steps performed by journey's actor |
+| Interaction | Referenced goal(s) exist; performed_by actor exists | Has goal assigned; stranded work |
+| Journey | Actor, goal, all steps exist | Journey actor is a member of the goal's actors; steps performed by journey's actor; stranded work |
 
 ### JSON Output
 
@@ -413,7 +545,9 @@ Generates agent onboarding documentation for projects using `et`.
 et jam
 ```
 
-Opens an interactive chat session where you discuss your product with an LLM. The LLM understands the Screenplay Pattern and has tools to read and modify screenplay entities (actors, goals, interactions, journeys). It will confirm before making changes. Responses stream to the terminal in real time.
+Jam can edit the product model as you talk. When scope is unclear, Jam can ask about the audience or purpose and propose one charter field for review. Compare the old and new wording. Review the listed actors, goals, interactions and journeys. A named item appears in the wording. A linked item has a relationship with a named item. Other items may also need review.
+
+While you review a proposal, Jam can read the model. Only the terminal commands below resolve the proposal. If the charter has changed, request a new proposal.
 
 ### Prerequisites
 
@@ -426,7 +560,11 @@ Opens an interactive chat session where you discuss your product with an LLM. Th
 
 | Command | Purpose |
 |---------|---------|
-| `/quit` | End the session |
+| `/explore` | Brainstorm with edits and charter proposals disabled |
+| `/resume` | Resume editing without applying ideas from the discussion |
+| `/save-charter` | Save only the reviewed field and resume editing |
+| `/dismiss-charter` | Discard the proposal and resume editing |
+| `/quit` | End the session and discard a pending proposal |
 | `/exit` | End the session |
 
 ## Standard JSON Response Format

@@ -1,5 +1,5 @@
 ---
-et_version: 1.0.0
+et_version: 1.8.0
 ---
 # Entity Model
 
@@ -140,8 +140,11 @@ A goal represents what a user wants to achieve. Goals are **always** user goals,
 | `id` | Yes | string | Unique identifier |
 | `name` | No | string | Human-friendly display name (defaults to `id`) |
 | `description` | Yes | string | What the user wants to achieve |
-| `actor` | No* | string | Actor who has this goal |
+| `actors` | No* | string[] | Canonical IDs of every actor who shares this goal |
+| `actor` | Legacy | string | Compatible single-actor input and read fallback |
 | `success_criteria` | No | string | How we know the goal is achieved |
+| `replaces` | No | string[] | IDs of earlier goals this goal replaces |
+| `replaced_by` | Read-only | string[] | IDs of goals that replace this goal |
 | `state` | Auto | See [State Model](#state-model-intentreality) | Default: `plan` |
 | `tags` | No | string[] | Labels for filtering |
 | `meta` | No | object | Custom key-value metadata |
@@ -152,7 +155,7 @@ A goal represents what a user wants to achieve. Goals are **always** user goals,
 
 ### Relationships
 
-- **Belongs to actor** - Via `actor` field
+- **Shared by actors** - Via the canonical `actors` field. One goal keeps one identity even when multiple actors share it.
 - **Supported by interactions** - Interactions reference this goal
 - **Achieved by journeys** - Journeys reference this goal
 
@@ -160,9 +163,25 @@ A goal represents what a user wants to achieve. Goals are **always** user goals,
 
 | Check | Severity | Description |
 |-------|----------|-------------|
-| Actor exists | Error | Referenced actor must exist |
+| Actors exist | Error | Every referenced actor must exist |
 | Has actor | Warning | Orphan goal (not linked to any actor) |
 | Has interactions | Warning | Goal with no supporting interactions |
+
+Actor `goals` writes replace the actor's complete goal set. An explicit empty
+value (`--goals ""`) clears it, while omitting `--goals` preserves it. The
+legacy goal `actor` field remains accepted for one actor. Current reads expose
+the canonical `actors` array. A round-trip payload may contain both fields when
+the singular actor is a member of the array; the full array is preserved. A
+singular actor outside the array is a conflict and the write is rejected. Every
+referenced goal and actor must exist in the authenticated product. Unknown and
+foreign-product IDs reject the complete write without changing relationships or
+other fields.
+
+### Goal Replacement
+
+Keep the earlier goal and its links when actors want a different outcome. Record the new goal with `--replaces` to link the two. A goal is superseded when at least one direct replacement is in a state other than `deleted` or `discarded`. Recording a replacement leaves entity states unchanged.
+
+An interaction is stranded if it has at least one goal and all its goals are superseded. A journey is stranded if its goal is superseded. Deleted and discarded work is excluded. Validation reports each stranded interaction and journey as a warning.
 
 ### Good vs Bad Goals
 
@@ -310,10 +329,15 @@ Tags categorise entities for filtering and organisation.
 
 | Pattern | Tags | Purpose |
 |---------|------|---------|
-| Verification status | `verified`, `unverified` | Track what has been confirmed against the real system |
 | Source tracking | `legacy`, `new`, `both` | Track where functionality exists during migration |
 | Priority | `critical`, `priority` | Flag important items |
 | Documentation | `documented`, `needs-review` | Track documentation state |
+
+## Verifications
+
+A verification records what someone observed when checking an actor, goal, interaction, or journey against a real system. The server records the authenticated identity and time. Verification history is append-only and entity state stays unchanged.
+
+The latest `confirmed` result makes an entity verified. `et list <type> --unverified` includes entities with no verification and entities whose latest result is `refuted` or `inconclusive`. Both verification filters combine with tags, relationships, and state scope. Use `--state deleted`, `--state discarded`, or `--all` to include those states in a typed list. JSON entity reads expose `latest_verification`, which is `null` before the first observation.
 
 ## Metadata
 
@@ -324,7 +348,7 @@ Metadata stores arbitrary key-value pairs on any entity.
 | CLI Option | Behaviour |
 |------------|-----------|
 | `--meta key=value` | Add or update entry (repeatable for multiple keys) |
-| `--meta-json '{"key":"value"}'` | Add or update via JSON object |
+| `--meta-json '{"key":"value"}'` | Merge keys. On update, use `--meta-json '{}'` to clear all existing keys |
 | `--remove-meta key` | Remove a key (repeatable, update only) |
 
 ### Querying Metadata
@@ -342,5 +366,4 @@ et list interactions --format json | jq '.[] | select(.meta.priority == "high")'
 | `source` | Where this entity was discovered | `source=legacy_app` |
 | `discovered_in` | UI location where found | `discovered_in=admin_panel` |
 | `login_hint` | Credentials for testing | `login_hint=admin@example.com` |
-| `last_verified` | When last confirmed | `last_verified=2024-01-15` |
 | `variant_of` | Parent journey for variants | `variant_of=checkout_flow` |

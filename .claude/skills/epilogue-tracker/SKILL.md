@@ -1,7 +1,10 @@
 ---
 name: epilogue-tracker
-description: Use Epilogue Tracker (et) for user-centric product planning with the Screenplay Pattern. Use this skill whenever the user mentions actors, goals, interactions, journeys, the Screenplay Pattern, product planning, work breakdown, who benefits from work, product charter, or any et CLI commands. Also use when the user asks about structuring work around user needs rather than tasks.
-et_version: 1.0.0
+description: Use Epilogue Tracker (et) for user-centric product planning with the Screenplay Pattern. Use this skill whenever the user mentions actors, goals, interactions, journeys, the Screenplay Pattern, product planning, work breakdown, who benefits from work, product charter, any et CLI commands, or installing a downloaded et_env or .et_env file. Also use when the user asks about structuring work around user needs rather than tasks.
+metadata:
+  version: "1.8.0"
+  author: Stacey Vetzal
+et_version: 1.8.0
 ---
 
 # Epilogue Tracker - Product Planning with the Screenplay Pattern
@@ -33,16 +36,23 @@ If you cannot answer these, the work may not be justified.
 
 ### .et_env Configuration
 
-A user will typically download an `.et_env` file from their Epilogue Tracker web console (eg https://app.epiloguetracker.ca) and place it in their project folder.
+When the user says "I just downloaded the et_env file for this project", install it for them.
+The file grants read and write access to the product. Never display its contents, ask the user
+to paste them, or commit the file.
 
-It looks like this:
-
-```
-ET_API_HOST=https://app.epiloguetracker.ca/
-ET_API_TOKEN=product-specific-secret-api-token
-```
-
-> **IMPORTANT:** `.et_env` contains secrets. It is gitignored and must never be committed.
+1. Use the path the user supplied or look in Downloads for `et_env`, `et_env.txt` or `.et_env`, including
+   browser-numbered copies. Check filenames only. If several files match, ask which one to use.
+   If none match, ask for the path. Never guess by date.
+2. Before placing the file, run `git ls-files -- .et_env` in the project root if it uses Git.
+   If Git tracks the file, stop and tell the user. Otherwise, add `.et_env` to the project's
+   `.gitignore` if needed. Run `git check-ignore .et_env` and require it to print `.et_env`.
+   `et init` installs instructions only. It does not set up Git ignores.
+3. Install the downloaded file as `.et_env` in the project root with owner-only access
+   (mode `600` on macOS and Linux). Never overwrite an existing file or follow a symlink.
+   If the project already has a connection, ask before replacing it.
+4. Run `et list --json` there. Check the exit status and stderr for connection warnings.
+   Check for the expected actor or goal. Resolve warnings or unexpected results before
+   changing the model. Report what you found without exposing the token.
 
 ### Install Skill Files
 
@@ -58,7 +68,7 @@ The `et` CLI reads `.et_env` from the current working directory only. It does **
 
 **You MUST run `et` from the project root directory where `.et_env` lives.**
 
-If `et` returns empty results unexpectedly, the problem is almost certainly that your current working directory is not the project root, and/or the `.et_env` is not present there.
+If `et list` or `et show` reports HTTP 401, ask the user for a fresh download to replace the invalid or expired token. For HTTP 403, check product access. Both errors exit with status 1. On an unexpected empty result, check the project directory and any connection warning on stderr.
 
 ### JSON Output
 
@@ -97,6 +107,8 @@ et charter set --out-of-scope "Not a task tracker, Kanban board, or ticketing sy
 
 The charter's target audience directly informs which actors to create. Its out-of-scope field helps you reject work that falls outside product boundaries. When unsure whether work is justified, consult the charter.
 
+If a missing detail affects a decision, ask one question about the person or problem. Watch for a gradual shift in audience or incentives. For example, ranking meals by sponsorship could conflict with helping diners choose. Ask whether to explore the idea separately, return to the original goal or change the charter. Pause related edits until the owner decides. Continue routine work that fits. Never turn brainstorming into a charter update without the owner's explicit decision.
+
 ## Entity Model
 
 | Type | Purpose | Has State |
@@ -124,6 +136,8 @@ Actor ──has──▶ Goals ◀──supports── Interactions
 ### Key Rules
 
 - **Goals are always user goals.** "Log in securely without remembering passwords" not "Implement OAuth."
+- **Goals can be shared.** Multiple actors may pursue one goal with one stable goal ID.
+- **Goals can replace earlier goals.** When actors want a different outcome, create a new goal with `--replaces <id1,id2>`. Find affected work with `et list interactions --stranded` and `et list journeys --stranded`.
 - **Interactions always tie to goals.** If you cannot link work to a user goal, question the work.
 - **Journey actors are protagonists.** The journey's actor is who benefits, even if individual steps are performed by different actors.
 - **Technology decisions stay out of entities.** Architecture, patterns, and constraints belong in AGENTS.md or coding standards, not in goals or interactions.
@@ -143,16 +157,19 @@ Every entity has an `--id` (machine-readable, snake_case) and most support a `--
 ## Core Workflow
 
 1. **Read the charter** (first time, or when unsure about scope):
+
    ```bash
    et charter --json
    ```
 
 2. **Review outstanding work:**
+
    ```bash
    et list --json
    ```
 
 3. **Identify or create the Actor** who benefits:
+
    ```bash
    et show actor customer --json
    # If not found:
@@ -160,6 +177,7 @@ Every entity has an `--id` (machine-readable, snake_case) and most support a `--
    ```
 
 4. **Identify or create the Goal** this work supports:
+
    ```bash
    et list goals --actor customer --format json
    # If not found:
@@ -167,11 +185,13 @@ Every entity has an `--id` (machine-readable, snake_case) and most support a `--
    ```
 
 5. **Create the Interaction** describing how this helps:
+
    ```bash
    et create interaction --id "express_payment" --name "Express Payment" --description "One-click payment using saved details" --performed-by "customer" --goal "fast_checkout" --priority 1 --json
    ```
 
 6. **Approve for implementation:**
+
    ```bash
    et approve interaction express_payment --json
    et approve goal fast_checkout --json
@@ -180,12 +200,14 @@ Every entity has an `--id` (machine-readable, snake_case) and most support a `--
 7. **Do the work** - implement the feature, fix the bug, refactor the code.
 
 8. **Close completed items** (transitions to `created`):
+
    ```bash
    et close interaction express_payment --json
    et close goal fast_checkout --json
    ```
 
 9. **Validate:**
+
    ```bash
    et validate --json
    ```
@@ -193,6 +215,8 @@ Every entity has an `--id` (machine-readable, snake_case) and most support a `--
 ## Essential Commands
 
 ### Create Entities
+
+New actors, goals, interactions, and journeys start in `plan`, including those created during `et jam`.
 
 ```bash
 # Actor (required: --id, --name, --description)
@@ -218,12 +242,12 @@ et list interactions --format json --goal checkout # Interactions for goal
 et list journeys --format json                    # All journeys
 
 # State filtering
-et list goals --format json                       # Active only (excludes deleted/discarded)
+et list goals --format json                       # Outstanding goals
 et list goals --format json --state create        # Specific state only
 et list goals --format json --all                 # All with state
 
 # Tag filtering
-et list goals --format json --tag "verified"      # Single tag
+et list goals --format json --tag "production"    # Single tag
 et list goals --format json --tag "legacy,new"    # Multiple tags (OR matching)
 ```
 
@@ -236,13 +260,101 @@ et show interaction add_to_cart --json
 et show journey checkout_flow --json
 ```
 
+### Verify Entities
+
+A verification records what someone observed when checking an actor, goal, interaction, or journey against a real system. The server records the authenticated identity and time. Verification history is append-only and entity state stays unchanged.
+
+The latest `confirmed` result makes an entity verified. `et list <type> --unverified` includes entities with no verification and entities whose latest result is `refuted` or `inconclusive`. Both verification filters combine with tags, relationships, and state scope. Use `--state deleted`, `--state discarded`, or `--all` to include those states in a typed list. JSON entity reads expose `latest_verification`, which is `null` before the first observation.
+
+```bash
+et verify goal checkout --result confirmed --system production --revision a1b2c3d --note "Completed checkout and received the confirmation email"
+et verifications goal checkout --json
+et list goals --state created --unverified
+```
+
+### Publish a journey run
+
+Read the journey first. Match real test checkpoints to its one-based step
+positions and interaction IDs, including repeats. Use synthetic data and
+review every image and label for secrets and personal details before upload.
+Omit setup and teardown. Leave untested steps out. A passing check can have
+no screenshot. Publishing replaces only the selected viewport's latest run.
+Verification and lifecycle state stay unchanged.
+
+Capture desktop (1280 × 800), tablet (768 × 1024) and mobile (390 × 844)
+separately. Write one manifest per size with its own checks and screenshots.
+Set `viewport_key` to `desktop`, `tablet` or `mobile`. Describe the browser
+and actual dimensions in `viewport`. Generate one UUID per test execution
+and reuse it as `execution_id` across sizes in that execution only.
+Omitting these fields defaults to desktop and a fresh UUID.
+
+```bash
+et show journey checkout_flow --json
+et runs publish checkout_flow evidence/run.json --json
+et runs show checkout_flow --viewport desktop --json
+```
+
+See [the CLI reference](references/cli-reference.md#publish-a-journey-run)
+for the manifest. Return the saved `web_url` to the owner. Call out any
+missing screens, failed checks and steps the suite did not exercise.
+
+### Read a published screenplay
+
+Use a publication when a product owner asks you to implement a published change.
+Ordinary `et list` and `et show` read the working model, which can change during a run.
+
+```bash
+et publications list --json
+et publications show latest --json
+et publications show 3 --json
+et publications report 3 --run-id build-1 --status running --summary "Checking pickup." --json
+```
+
+Pin the actual version number for the whole attempt. Read missed versions in order.
+Check the owner's `summary`, `charter_warnings`, snapshot, changes and impacted
+Journeys. Publication alone does not authorize planned work. Use `blocked` for
+missing decisions and `running` when you resume. After `failed` or `completed`,
+use a fresh run ID for a new attempt. Keep secrets and customer data out of
+summaries.
+
+Each `charter_warnings` entry (`item` as `type:id`, `name`, `reason`) is a
+charter conflict the owner saw and published anyway. If one affects how you
+implement an item, ask the owner. `intent` is a deprecated alias of `summary`.
+
+If `charter_impact` is present, read the changed fields and review candidates.
+Check items marked `named` or `linked` first. A candidate may still fit the
+new charter. Ask about conflicts before changing the model or implementation.
+
+To link screenshots, publish the Journey runs first. Add `--execution-id UUID`
+to the report with the same execution UUID. If you include `--revision REV`,
+use the revision you tested. Read the numbered publication again to check the report.
+
+### Read State History
+
+```bash
+et history goal checkout --json
+```
+
+Use `et history <type> <id>` to see who changed an actor, goal, interaction, or
+journey’s state, when it changed, and what triggered the change. Results are
+ordered oldest first, including for deleted or discarded entities.
 ### Update Entities
 
 ```bash
 et update goal checkout --success-criteria "Updated criteria" --json
 et update interaction add_to_cart --description "Updated description" --json
 et update actor customer --add-tags "premium" --meta "tier=gold" --json
+et update actor customer --goals "checkout,track_order" --json  # replaces all goals
+et update actor customer --goals "" --json                      # clears all goals
 ```
+
+Omitting `--goals` preserves the actor's current goal relationships. Goal
+responses use the canonical `actors` array. The legacy goal `actor` field is a
+compatible single-actor input. A round-trip payload where `actor` is included in
+`actors` is accepted and preserves the full array. A payload where `actor`
+conflicts with `actors` fails instead of silently discarding associations.
+Unknown IDs and IDs belonging to another product fail the complete write. No
+relationship or accompanying field is changed.
 
 ### Remove Entities
 
@@ -256,6 +368,7 @@ et remove interaction old_step --force --json    # Force removal
 ```bash
 et approve goal checkout --json                  # plan -> create
 et approve interaction add_to_cart --json        # plan -> create
+et approve actor customer --json                 # plan -> create
 et discard goal unused --json                    # plan -> discarded
 ```
 
@@ -282,11 +395,11 @@ Returns errors (broken references, must fix) and warnings (orphan entities, shou
 et jam
 ```
 
-Opens an interactive LLM chat where you think out loud about your product. The LLM understands the Screenplay Pattern and has tools to read and modify entities (actors, goals, interactions, journeys). It will confirm before making changes.
+Jam can edit the product model as you talk. Set `OPENAI_API_KEY` in the environment or in `.et_env`. Set `ET_LLM_MODEL` to override the default model.
 
-**Prerequisites:** `OPENAI_API_KEY` must be set in `.et_env` or as an environment variable.
+Use `/explore` to brainstorm without changes or charter proposals. Type `/resume` to edit again. Tell Jam which ideas you want to keep. It does not replay the discussion.
 
-**Session commands:** `/quit` or `/exit` to end the session.
+Jam can propose one charter field at a time. Compare the old and new wording. Check the actors, goals, interactions and journeys that may need review. Jam stays read-only until you type `/save-charter` or `/dismiss-charter`. Saving changes only that field. If the charter has changed, review a fresh proposal. Use `/quit` or `/exit` to leave without saving a pending proposal.
 
 ## Challenging Work Without User Goals
 
@@ -300,9 +413,11 @@ Before any work, apply the Three Questions. Check the product charter's out-of-s
 | "Add caching layer" | "Experience fast, responsive page loads" |
 
 **When work seems purely technical**, trace it to the user:
+
 - Why add indexes? Queries are slow. Why does that matter? Pages load slowly. Who is affected? Customers browsing products. **User goal found.**
 
 **When no user can be identified:**
+
 - Internal tooling? Your users might be developers or ops teams. They are valid actors.
 - Pure tech debt with no user impact? Consider waiting until it blocks user value.
 - "Nice to have"? If no user needs it, consider skipping it.
@@ -313,6 +428,7 @@ For detailed examples of decomposing features, bugs, and tech debt, see [workflo
 ## ID Format
 
 Entity IDs must:
+
 - Contain only letters, numbers, underscores, and hyphens
 - Be 1-100 characters long
 - Not contain path separators or ".."
@@ -323,16 +439,20 @@ All entity types support tags and metadata for categorisation and filtering:
 
 ```bash
 # Tags: categorise and filter
-et create goal --id "checkout" --name "Checkout" --description "..." --tags "verified,production" --json
+et create goal --id "checkout" --name "Checkout" --description "..." --tags "external,production" --json
 et update goal checkout --add-tags "priority" --json
-et update goal checkout --remove-tags "unverified" --json
-et list goals --format json --tag "verified"
+et update goal checkout --remove-tags "external" --json
+et list goals --format json --tag "production"
 
 # Metadata: arbitrary key-value pairs
 et create actor --id "admin" --name "Admin" --description "..." --meta "login_hint=admin@example.com" --json
 et update actor admin --meta-json '{"role":"superuser"}' --json
 et update actor admin --remove-meta "old_key" --json
 ```
+
+On update, a nonempty JSON object merges with stored metadata. Use
+`--remove-meta` once per unwanted key. To clear all existing keys, pass
+`--meta-json '{}'`. Check the result with `et show <type> <id> --json`.
 
 ## Supporting Files
 

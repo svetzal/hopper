@@ -1,5 +1,5 @@
 ---
-et_version: 1.0.0
+et_version: 1.8.0
 ---
 # Breaking Down Work
 
@@ -216,6 +216,16 @@ et create journey --id "full_checkout" --name "Full Checkout" \
 ```
 
 ## Entity Lifecycle
+
+### Before Implementation
+
+Approve each planned entity when you decide to proceed.
+
+```bash
+et approve interaction export_csv --json
+et approve goal extract_data --json
+et approve actor customer --json
+```
 
 ### When Work Is Complete
 

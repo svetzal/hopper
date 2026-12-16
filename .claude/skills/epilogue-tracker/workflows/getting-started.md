@@ -1,17 +1,15 @@
 ---
-et_version: 1.0.0
+et_version: 1.8.0
 ---
 # Getting Started with et
 
-Step-by-step guide for bootstrapping Epilogue Tracker in a new project. Assumes `et` is installed and `.et_env` is configured per the Setup section in SKILL.md.
+If the user has already downloaded `et_env`, follow [Setup](../SKILL.md#setup) to install
+it for them. If the project already has a connection, verify it in step 1.
 
-If there is no `.et_env` file in the project root, direct the user to:
-
-1. **Go to** https://app.epiloguetracker.ca
-2. **Log in** or **create an account** if they do not have one yet
-3. **Find or create a product** in the web console that corresponds to this codebase
-4. **Download the `.et_env` file** from the product settings page
-5. **Place it in the project root directory** (the same directory where `et` commands will be run)
+If the user needs a connection file, have them open [My Products](https://app.epiloguetracker.ca),
+select **Details** for their product, then **API Tokens** and **+ New Token**.
+They can name the token, select **Create** and choose **Download .et_env**.
+Follow [Setup](../SKILL.md#setup) to install the download without exposing its contents.
 
 If skill files are not present in `.claude/skills/epilogue-tracker/`, run:
 
@@ -27,9 +25,12 @@ This installs the skill files that teach AI coding assistants how to use the Scr
 et list --json
 ```
 
-- **Empty array `[]`:** Good. Fresh product with no entities yet.
-- **Array with data:** Product already has entities. Review them before adding more.
-- **Error:** Check `.et_env` exists and you are running from the project root. See Setup in SKILL.md.
+Check the exit status and stderr first. HTTP 401 or 403 exits with status 1.
+Ask for a fresh download for 401 or check product access for 403.
+A connection warning can accompany an empty result. Resolve it before
+making changes. An empty tree on a successful connection can also mean
+that no active work matches the view. Use `et list --all --json` to include
+completed work.
 
 Then read the product charter to understand the product's purpose and boundaries:
 
@@ -125,6 +126,7 @@ et create interaction --id "inventory_dashboard" --name "Inventory Dashboard" \
 ```
 
 **If a task does not map to any user goal**, either:
+
 - Find the user need (trace technical work to the user it ultimately serves)
 - Question whether the work is justified right now
 
@@ -137,12 +139,14 @@ et validate --json
 ```
 
 **Fix errors** (broken references):
+
 ```bash
 # Example: goal references non-existent actor
 et update goal orphan_goal --actor correct_actor --json
 ```
 
 **Review warnings** (potential issues):
+
 ```bash
 # Example: interaction not linked to a goal
 et update interaction unlinked_task --goal relevant_goal --json
@@ -157,8 +161,9 @@ Once bootstrapped, follow this cycle for all new work:
 1. **Before new work:** Check `et list --json`, find or create the goal
 2. **Create interactions** for each piece of work tied to a goal
 3. **Optionally create journeys** for complete user flows
-4. **After completing work:** `et close interaction <id> --json` and `et close goal <id> --json` when achieved
-5. **Periodically:** `et validate --json` to catch drift
+4. **Before implementation:** Run `et approve interaction <id> --json` and `et approve goal <id> --json` for the planned work you are taking on.
+5. **After completing work:** Run `et close interaction <id> --json` and `et close goal <id> --json` when achieved.
+6. **Periodically:** Run `et validate --json` to catch drift.
 
 ### Reviewing Progress
 
@@ -186,3 +191,6 @@ et create journey --id "shopping_flow" --name "Shopping Flow" \
 ```
 
 Journeys are optional but valuable for documenting how actors achieve their goals step by step.
+
+For a shared goal, the journey protagonist must be one of the actor IDs in the
+goal's canonical `actors` array.
